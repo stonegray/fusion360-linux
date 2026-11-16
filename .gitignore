@@ -1,5 +1,6 @@
 __pycache__/
 debug-logs/
+/build/
 
 # Test artifacts created when a Windows path is used verbatim on Linux
 Z:\*

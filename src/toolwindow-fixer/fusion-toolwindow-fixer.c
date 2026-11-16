@@ -95,6 +95,31 @@ static BOOL is_fusion_window(HWND hwnd)
     return (pid == g_target_pid && pid != 0);
 }
 
+/* The grey modal overlay covers its owner. Docked panels also use
+ * WS_EX_LAYERED, so that flag alone cannot identify the overlay.
+ * Match the overlay killer's 25% size tolerance, including its 8px floor.
+ * Do not depend on alpha: Wine can map the overlay before setting opacity. */
+static BOOL is_layered_overlay(HWND hwnd)
+{
+    RECT r, owner;
+    LONG width, height, owner_width, owner_height, dx, dy, tx, ty;
+    if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED)) return FALSE;
+    if (!GetWindowRect(hwnd, &r) ||
+        !GetWindowRect(GetWindow(hwnd, GW_OWNER), &owner)) return FALSE;
+    width = r.right - r.left;
+    height = r.bottom - r.top;
+    owner_width = owner.right - owner.left;
+    owner_height = owner.bottom - owner.top;
+    if (owner_width <= 1 || owner_height <= 1) return FALSE;
+    dx = width > owner_width ? width - owner_width : owner_width - width;
+    dy = height > owner_height ? height - owner_height : owner_height - height;
+    tx = owner_width / 4;
+    ty = owner_height / 4;
+    if (tx < 8) tx = 8;
+    if (ty < 8) ty = 8;
+    return dx <= tx && dy <= ty;
+}
+
 static BOOL needs_fix(HWND hwnd)
 {
     LONG style = GetWindowLongPtrW(hwnd, GWL_STYLE);
@@ -109,12 +134,10 @@ static BOOL needs_fix(HWND hwnd)
     /* Already done — skip so we don't keep calling SetWindowLong.      */
     if (ex & WS_EX_APPWINDOW) return FALSE;
 
-    /* Skip layered windows. Wine's grey modal overlay is a layered
-     * toolwindow popup; adding WS_EX_APPWINDOW changes its ex-style and
-     * X11 hints, so fusion-gray-overlay-event-killer.sh (which matches
-     * ex-style 0x80080 and WM_TRANSIENT_FOR) can no longer find and
-     * close it, and dialogs stop taking mouse input.                   */
-    if (ex & WS_EX_LAYERED) return FALSE;
+    /* Leave the owner-sized grey modal overlay for the overlay killer.
+     * Smaller layered panels must still become managed or they float
+     * above other applications until Fusion is minimized.             */
+    if (is_layered_overlay(hwnd)) return FALSE;
 
     /* ── Accept if it's a recognized "panel" style ──────────────────
      * Toolwindow style (WS_EX_TOOLWINDOW) — the original fix target.

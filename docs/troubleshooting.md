@@ -210,6 +210,36 @@ saturation, then Hang Detection → crash.
 
 ---
 
+## Fusion panels remain above another application until Fusion is minimized
+
+The Browser and other docked panels can be layered (`WS_EX_LAYERED`)
+popups, just like Wine's grey modal overlay. Skipping every layered window
+in the toolwindow fixer leaves these panels unmanaged. KWin cannot stack
+them behind another application.
+
+The fixer now excludes layered windows whose width and height are both
+within 25% of their owner's size (minimum tolerance 8 pixels), preserving
+the grey overlay for the overlay helper while managing smaller panels.
+Layered panels retain their fixed-size style; command-panel resizing is
+preserved. A layered panel covering almost its entire owner is still
+excluded by this size heuristic.
+
+To check a suspect panel, use `xwininfo -id WINDOW_ID`: an affected panel
+reports `Override Redirect State: yes`. After the updated fixer runs, it
+should report `no` and appear in `xprop -root _NET_CLIENT_LIST_STACKING`.
+
+The regression test creates only its own off-screen windows and checks
+panels, overlays before and after opacity is set, resizing, and helpers:
+
+```bash
+mkdir -p build
+x86_64-w64-mingw32-gcc -Os -o build/toolwindow-classification.exe tests/toolwindow-classification.c -luser32
+# Use the Wine binary and prefix configured for Fusion:
+WINEPREFIX="$HOME/.fusion360-proton2/pfx" "$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton11-3/files/bin/wine" build/toolwindow-classification.exe
+```
+
+---
+
 ## Assistant scripts fail: `RuntimeError: 2 : InternalValidationError` on `SketchLines.addByTwoPoints`
 
 **Root cause:** The script used the **legacy, undocumented Point2D overload**.
