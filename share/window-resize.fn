@@ -1,0 +1,70 @@
+# Recover Fusion command panels whose Wine resize style and KWin state disagree.
+# Called by the existing X11 overlay monitor, once per second. Two consecutive
+# observations, at least two seconds apart, avoid racing the normal
+# asynchronous Wine/KWin style update.
+declare -A _fusion_resize_pending=() _fusion_resize_since=() _fusion_resize_repaired=()
+
+_fusion_resize_candidate() {
+  local window_id="$1" props style ex owner pid owner_props min_size max_size
+  props="$(xprop -id "$window_id" WM_NAME WM_CLASS _WINE_HWND_STYLE _WINE_HWND_EXSTYLE WM_TRANSIENT_FOR _NET_WM_PID _NET_WM_ALLOWED_ACTIONS WM_NORMAL_HINTS 2>/dev/null)" || return 1
+  grep -q '^WM_NAME(STRING) = "Fusion360"$' <<< "$props" || return 1
+  grep -q '^WM_CLASS(STRING) = "steam_proton", "steam_proton"$' <<< "$props" || return 1
+  style="$(sed -n 's/^_WINE_HWND_STYLE(CARDINAL) = \([0-9][0-9]*\)$/\1/p' <<< "$props")"
+  ex="$(sed -n 's/^_WINE_HWND_EXSTYLE(CARDINAL) = \([0-9][0-9]*\)$/\1/p' <<< "$props")"
+  [[ -n "$style" && -n "$ex" ]] || return 1
+  # Only frameless popups already promoted by the fixer. Never touch layered
+  # Browser panels, grey overlays, HUDs, ordinary dialogs or the main window.
+  (( (style & 0x80040000) == 0x80040000 && !(style & 0x00c00000) &&
+     (ex & 0x40000) && !(ex & 0x80000) )) || return 1
+  grep -q '^_NET_WM_ALLOWED_ACTIONS(ATOM)' <<< "$props" || return 1
+  grep -q '_NET_WM_ACTION_RESIZE' <<< "$props" && return 1
+  min_size="$(sed -n 's/.*program specified minimum size: //p' <<< "$props")"
+  max_size="$(sed -n 's/.*program specified maximum size: //p' <<< "$props")"
+  [[ -n "$min_size" && "$min_size" == "$max_size" ]] && return 1
+  owner="$(sed -n 's/^WM_TRANSIENT_FOR(WINDOW): window id # \(0x[0-9a-fA-F]*\)$/\1/p' <<< "$props")"
+  pid="$(sed -n 's/^_NET_WM_PID(CARDINAL) = \([0-9][0-9]*\)$/\1/p' <<< "$props")"
+  [[ -n "$owner" && -n "$pid" ]] || return 1
+  owner_props="$(xprop -id "$owner" WM_NAME _NET_WM_PID 2>/dev/null)" || return 1
+  grep -q '^WM_NAME(STRING) = ".* - Autodesk Fusion' <<< "$owner_props" || return 1
+  grep -qx "_NET_WM_PID(CARDINAL) = $pid" <<< "$owner_props" || return 1
+  # A signature also protects against an XID being reused for another process.
+  printf '%s:%s:%s:%s\n' "$pid" "$owner" "$style" "$ex"
+}
+
+_fusion_remap_resize_panel() (
+  # Always map it again, including if the monitor is stopped mid-recovery.
+  trap 'xdotool windowmap "$1" 2>/dev/null || true' EXIT
+  trap 'exit 1' HUP INT TERM
+  xdotool windowunmap "$1" 2>/dev/null || exit 1
+  sleep 0.3
+)
+
+repair_fusion_panel_resize() {
+  local window_id signature key
+  local -A seen=()
+  while read -r window_id; do
+    [[ -n "$window_id" ]] || continue
+    seen[$window_id]=1
+    signature="$(_fusion_resize_candidate "$window_id")" || {
+      unset '_fusion_resize_pending[$window_id]' '_fusion_resize_since[$window_id]'
+      continue
+    }
+    [[ "${_fusion_resize_repaired[$window_id]:-}" == "$signature" ]] && continue
+    if [[ "${_fusion_resize_pending[$window_id]:-}" == "$signature" ]]; then
+      (( SECONDS - ${_fusion_resize_since[$window_id]:-$SECONDS} >= 2 )) || continue
+      echo "$(date -Is) remapping stuck resizable panel window_id=$window_id signature=$signature" >> "$LOG_FILE"
+      _fusion_remap_resize_panel "$window_id" || true
+      _fusion_resize_repaired[$window_id]="$signature"
+      unset '_fusion_resize_pending[$window_id]' '_fusion_resize_since[$window_id]'
+    else
+      _fusion_resize_pending[$window_id]="$signature"
+      _fusion_resize_since[$window_id]=$SECONDS
+    fi
+  done < <(xdotool search --onlyvisible --class steam_proton 2>/dev/null || true)
+  for key in "${!_fusion_resize_pending[@]}" "${!_fusion_resize_repaired[@]}"; do
+    if [[ -z "${seen[$key]:-}" ]]; then
+      unset '_fusion_resize_pending[$key]' '_fusion_resize_since[$key]' '_fusion_resize_repaired[$key]'
+    fi
+  done
+  return 0
+}

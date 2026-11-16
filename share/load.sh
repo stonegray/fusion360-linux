@@ -37,6 +37,7 @@ source "$_SHARE_DIR/dpi.fn"
 source "$_SHARE_DIR/dark-mode.fn"
 source "$_SHARE_DIR/process.fn"
 source "$_SHARE_DIR/daemon.fn"
+source "$_SHARE_DIR/window-resize.fn"
 source "$_SHARE_DIR/cleanup.fn"
 
 # Layer 4 (depends on Layers 0-1)

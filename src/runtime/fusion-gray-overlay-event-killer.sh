@@ -179,6 +179,7 @@ close_gray_overlays() {
 }
 
 close_gray_overlays
+repair_fusion_panel_resize
 
 if command -v stdbuf >/dev/null 2>&1; then
   XPROP_COMMAND=(stdbuf -oL xprop -root -spy _NET_CLIENT_LIST)
@@ -186,7 +187,13 @@ else
   XPROP_COMMAND=(xprop -root -spy _NET_CLIENT_LIST)
 fi
 
-"${XPROP_COMMAND[@]}" 2>/dev/null | while IFS= read -r _event_line; do
-  sleep "$OVERLAY_KILLER_POLL_INTERVAL"
+# Poll as well as listening for client-list events: Wine may update the style
+# after KWin has already managed a panel, without changing the client list.
+"${XPROP_COMMAND[@]}" 2>/dev/null | while true; do
+  _rc=0
+  IFS= read -r -t 1 _event_line || _rc=$?
+  (( _rc == 0 || _rc > 128 )) || break
+  (( _rc == 0 )) && sleep "$OVERLAY_KILLER_POLL_INTERVAL"
   close_gray_overlays
+  repair_fusion_panel_resize
 done

@@ -210,6 +210,29 @@ saturation, then Hang Detection → crash.
 
 ---
 
+## Command panel has resize style but still refuses to expand (KDE X11)
+
+A panel such as Extrude can have `WS_THICKFRAME` and no fixed-size hints,
+yet KWin's `_NET_WM_ALLOWED_ACTIONS` still omits `_NET_WM_ACTION_RESIZE`.
+This was observed on a live Extrude panel after the original resizing fix;
+unmapping and remapping just that panel restored resizing, confirmed by
+the user. The failure is consistent with a cached initial KWin state.
+
+The existing X11 overlay monitor now checks for this mismatch. After it
+persists for at least two seconds, it unmaps and remaps the affected panel
+once, without destroying it or changing its geometry. Matching requires a
+frameless, non-layered popup promoted by the fixer, owned by a main Fusion
+window from the same process. Healthy panels, layered docked panels,
+overlays, and explicitly fixed-size windows are excluded.
+
+This recovery requires `FUSION_ENABLE_OVERLAY_KILLER=1` and X11; native
+Wayland is untested. The panel may briefly disappear during recovery.
+The log records `remapping stuck resizable panel`. Run
+`bash tests/window-resize-recovery.sh` for the debounce, scope and one-shot
+regression checks.
+
+---
+
 ## Assistant scripts fail: `RuntimeError: 2 : InternalValidationError` on `SketchLines.addByTwoPoints`
 
 **Root cause:** The script used the **legacy, undocumented Point2D overload**.
